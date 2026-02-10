@@ -161,70 +161,40 @@ def salvar_estado(wb, cache, arquivo_saida, arquivo_cache, motivo="concluido"):
         print(f"  Cache salvo em: {arquivo_cache}")
 
 
-sem_geo       = 0
-com_geo       = 0
 sem_geo_total = 0
+com_geo_total = 0
 sem_geo_lista: list[str] = []
 
 try:
-    # ── Geocoding sequencial ────────────────────────────────────
+    # ── Geocoding + preenchimento em uma única passagem ─────────
     print(f"\n{SEP}")
-    print(f"  Consultando Nominatim ({len(nao_em_cache)} enderecos novos)")
+    print(f"  Geocoding + Planilha ({total} linhas, {len(nao_em_cache)} novas consultas)")
     print(SEP)
 
-    if nao_em_cache:
-        barra = tqdm(
-            nao_em_cache,
-            total=len(nao_em_cache),
-            desc="  Geocoding",
-            unit=" end",
-            colour="cyan",
-            bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}  [{elapsed}<{remaining}]  {postfix}",
-        )
-
-        for _, endereco in barra:
-            lat, lon = geocodificar(endereco)
-            if lat and lon:
-                com_geo += 1
-            else:
-                sem_geo += 1
-            barra.set_postfix({"ok": com_geo, "sem_geo": sem_geo}, refresh=True)
-
-        barra.close()
-    else:
-        print("  Todos os enderecos ja estao em cache.")
-
-    # ── Preenche planilha ───────────────────────────────────────
-    print(f"\n{SEP}")
-    print(f"  Preenchendo planilha ({total} linhas)")
-    print(SEP)
-
-    barra2 = tqdm(
+    barra = tqdm(
         linhas,
         total=total,
-        desc="  Planilha",
+        desc="  Progresso",
         unit=" linhas",
-        colour="green",
-        bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} linhas  [{elapsed}<{remaining}]  {postfix}",
+        colour="cyan",
+        bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}  [{elapsed}<{remaining}]  {postfix}",
     )
 
-    for row, endereco in barra2:
-        chave = endereco.lower().strip()
-        entry = _cache_geo.get(chave)
-
-        lat = entry["lat"] if entry else None
-        lon = entry["lon"] if entry else None
+    for row, endereco in barra:
+        lat, lon = geocodificar(endereco)
 
         ws.cell(row=row, column=COLUNA_LAT).value  = lat
         ws.cell(row=row, column=COLUNA_LONG).value = lon
 
-        if not lat:
+        if lat and lon:
+            com_geo_total += 1
+        else:
             sem_geo_total += 1
             sem_geo_lista.append(f"  linha {row}: {endereco}")
 
-        barra2.set_postfix({"sem_geo": sem_geo_total, "ok": total - sem_geo_total}, refresh=True)
+        barra.set_postfix({"ok": com_geo_total, "sem_geo": sem_geo_total}, refresh=True)
 
-    barra2.close()
+    barra.close()
 
 except KeyboardInterrupt:
     print(f"\n\n{'!' * 52}")
@@ -244,7 +214,7 @@ print(f"  RESULTADO")
 print(SEP)
 print(f"  Arquivo salvo        : {ARQUIVO_SAIDA}")
 print(f"  Total processados    : {total}")
-print(f"  Com coordenadas      : {total - sem_geo_total}/{total}")
+print(f"  Com coordenadas      : {com_geo_total}/{total}")
 print(f"  Sem coordenadas      : {sem_geo_total}")
 if sem_geo_lista:
     print("\n  Enderecos sem geo:")
