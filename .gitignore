@@ -1,0 +1,15 @@
+# Planilhas (dados pessoais)
+*.xlsx
+
+# Arquivos gerados
+
+# Cache das APIs
+cache_cep.json
+cache_geo.json
+
+# Claude
+.claude/
+
+# Python
+__pycache__/
+*.pyc
