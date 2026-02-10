@@ -147,75 +147,97 @@ if len(nao_em_cache) > 0:
     mins = round(len(nao_em_cache) * DELAY_NOMINATIM / 60, 1)
     print(f"  Tempo estimado      : ~{mins} min (1s por endereco)")
 
-# ── Geocoding sequencial ───────────────────────────────────────
-print(f"\n{SEP}")
-print(f"  Consultando Nominatim ({len(nao_em_cache)} enderecos novos)")
-print(SEP)
+def salvar_estado(wb, cache, arquivo_saida, arquivo_cache, motivo="concluido"):
+    """Salva cache em disco e planilha no arquivo de saída."""
+    salvar_cache(cache)
+    try:
+        wb.save(arquivo_saida)
+        if motivo == "interrompido":
+            print(f"\n  Estado salvo:")
+            print(f"    Cache     : {arquivo_cache}")
+            print(f"    Planilha  : {arquivo_saida}")
+    except Exception as e:
+        print(f"\n  Erro ao salvar planilha: {e}")
+        print(f"  Cache salvo em: {arquivo_cache}")
 
-sem_geo = 0
-com_geo = 0
 
-if nao_em_cache:
-    barra = tqdm(
-        nao_em_cache,
-        total=len(nao_em_cache),
-        desc="  Geocoding",
-        unit=" end",
-        colour="cyan",
-        bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}  [{elapsed}<{remaining}]  {postfix}",
+sem_geo       = 0
+com_geo       = 0
+sem_geo_total = 0
+sem_geo_lista: list[str] = []
+
+try:
+    # ── Geocoding sequencial ────────────────────────────────────
+    print(f"\n{SEP}")
+    print(f"  Consultando Nominatim ({len(nao_em_cache)} enderecos novos)")
+    print(SEP)
+
+    if nao_em_cache:
+        barra = tqdm(
+            nao_em_cache,
+            total=len(nao_em_cache),
+            desc="  Geocoding",
+            unit=" end",
+            colour="cyan",
+            bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}  [{elapsed}<{remaining}]  {postfix}",
+        )
+
+        for _, endereco in barra:
+            lat, lon = geocodificar(endereco)
+            if lat and lon:
+                com_geo += 1
+            else:
+                sem_geo += 1
+            barra.set_postfix({"ok": com_geo, "sem_geo": sem_geo}, refresh=True)
+
+        barra.close()
+    else:
+        print("  Todos os enderecos ja estao em cache.")
+
+    # ── Preenche planilha ───────────────────────────────────────
+    print(f"\n{SEP}")
+    print(f"  Preenchendo planilha ({total} linhas)")
+    print(SEP)
+
+    barra2 = tqdm(
+        linhas,
+        total=total,
+        desc="  Planilha",
+        unit=" linhas",
+        colour="green",
+        bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} linhas  [{elapsed}<{remaining}]  {postfix}",
     )
 
-    for _, endereco in barra:
-        lat, lon = geocodificar(endereco)
-        if lat and lon:
-            com_geo += 1
-        else:
-            sem_geo += 1
-        barra.set_postfix({"ok": com_geo, "sem_geo": sem_geo}, refresh=True)
+    for row, endereco in barra2:
+        chave = endereco.lower().strip()
+        entry = _cache_geo.get(chave)
 
-    barra.close()
-else:
-    print("  Todos os enderecos ja estao em cache.")
+        lat = entry["lat"] if entry else None
+        lon = entry["lon"] if entry else None
 
-salvar_cache(_cache_geo)
+        ws.cell(row=row, column=COLUNA_LAT).value  = lat
+        ws.cell(row=row, column=COLUNA_LONG).value = lon
 
-# ── Preenche planilha ──────────────────────────────────────────
-print(f"\n{SEP}")
-print(f"  Preenchendo planilha ({total} linhas)")
-print(SEP)
+        if not lat:
+            sem_geo_total += 1
+            sem_geo_lista.append(f"  linha {row}: {endereco}")
 
-sem_geo_total = 0
-sem_geo_lista = []
+        barra2.set_postfix({"sem_geo": sem_geo_total, "ok": total - sem_geo_total}, refresh=True)
 
-barra2 = tqdm(
-    linhas,
-    total=total,
-    desc="  Planilha",
-    unit=" linhas",
-    colour="green",
-    bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} linhas  [{elapsed}<{remaining}]  {postfix}",
-)
+    barra2.close()
 
-for row, endereco in barra2:
-    chave = endereco.lower().strip()
-    entry = _cache_geo.get(chave)
+except KeyboardInterrupt:
+    print(f"\n\n{'!' * 52}")
+    print("  INTERROMPIDO PELO USUARIO")
+    print(f"{'!' * 52}")
+    print("  Salvando estado atual...")
+    salvar_estado(wb, _cache_geo, ARQUIVO_SAIDA, ARQUIVO_CACHE, motivo="interrompido")
+    print("  Ao rodar novamente, o script retoma do cache.")
+    raise SystemExit(0)
 
-    lat = entry["lat"] if entry else None
-    lon = entry["lon"] if entry else None
-
-    ws.cell(row=row, column=COLUNA_LAT).value  = lat
-    ws.cell(row=row, column=COLUNA_LONG).value = lon
-
-    if not lat:
-        sem_geo_total += 1
-        sem_geo_lista.append(f"  linha {row}: {endereco}")
-
-    barra2.set_postfix({"sem_geo": sem_geo_total, "ok": total - sem_geo_total}, refresh=True)
-
-barra2.close()
-
+# Salvamento final normal
 print("\nSalvando arquivo...")
-wb.save(ARQUIVO_SAIDA)
+salvar_estado(wb, _cache_geo, ARQUIVO_SAIDA, ARQUIVO_CACHE)
 
 print(f"\n{SEP}")
 print(f"  RESULTADO")

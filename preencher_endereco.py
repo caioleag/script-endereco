@@ -225,104 +225,129 @@ print(f"  Logradouros unicos  : {len(logradouros_unicos)}")
 print(f"  Ja em cache         : {ja_em_cache}")
 print(f"  A consultar         : {len(nao_em_cache)}")
 
-# ── FASE 1: ViaCEP paralelo ────────────────────────────────────
-print(f"\n{SEP}")
-print(f"  FASE 1/3 - ViaCEP (paralelo, {WORKERS_VIACEP} workers)")
-print(SEP)
-barra1 = tqdm(
-    total=len(nao_em_cache),
-    desc="  Progresso",
-    unit=" ruas",
-    colour="cyan",
-    bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} ruas  [{elapsed}<{remaining}]  {postfix}",
-)
-resultado_viacep = fase1_viacep(nao_em_cache, CIDADE_PADRAO, UF_PADRAO, barra1)
-barra1.close()
-_cache_cep.update(resultado_viacep)
+def salvar_estado(wb, cache, arquivo_saida, arquivo_cache, motivo="concluido"):
+    """Salva cache em disco e planilha no arquivo de saída."""
+    salvar_cache(cache)
+    try:
+        wb.save(arquivo_saida)
+        if motivo == "interrompido":
+            print(f"\n  Estado salvo:")
+            print(f"    Cache     : {arquivo_cache}")
+            print(f"    Planilha  : {arquivo_saida}")
+    except Exception as e:
+        print(f"\n  Erro ao salvar planilha: {e}")
+        print(f"  Cache salvo em: {arquivo_cache}")
 
-# ── FASE 2: Nominatim para os que falharam ─────────────────────
-falhas_viacep   = {l for l in nao_em_cache if l.lower().strip() not in _cache_cep}
+
+resultado_viacep:    dict[str, str] = {}
 resultado_nominatim: dict[str, str] = {}
+sem_cep    = 0
+sem_numero = 0
+por_fonte  = {"viacep": 0, "nominatim": 0, "cache": 0, "nenhuma": 0}
+sem_cep_lista: list[str] = []
 
-print(f"\n{SEP}")
-print(f"  FASE 2/3 - Nominatim ({len(falhas_viacep)} rua(s) restante(s), ~1s cada)")
-print(SEP)
-if falhas_viacep:
-    barra2 = tqdm(
-        total=len(falhas_viacep),
-        desc="  Aguardando",
+try:
+    # ── FASE 1: ViaCEP paralelo ────────────────────────────────
+    print(f"\n{SEP}")
+    print(f"  FASE 1/3 - ViaCEP (paralelo, {WORKERS_VIACEP} workers)")
+    print(SEP)
+    barra1 = tqdm(
+        total=len(nao_em_cache),
+        desc="  Progresso",
         unit=" ruas",
-        colour="yellow",
+        colour="cyan",
         bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} ruas  [{elapsed}<{remaining}]  {postfix}",
     )
-    resultado_nominatim = fase2_nominatim(falhas_viacep, enderecos_por_log,
-                                          CIDADE_PADRAO, UF_PADRAO, barra2)
-    barra2.close()
-    _cache_cep.update(resultado_nominatim)
-else:
-    print("  Nenhuma rua para consultar no Nominatim.")
+    resultado_viacep = fase1_viacep(nao_em_cache, CIDADE_PADRAO, UF_PADRAO, barra1)
+    barra1.close()
+    _cache_cep.update(resultado_viacep)
 
-for log in nao_em_cache:
-    chave = log.lower().strip()
-    if chave not in _cache_cep:
-        _cache_cep[chave] = None
+    # ── FASE 2: Nominatim para os que falharam ─────────────────
+    falhas_viacep = {l for l in nao_em_cache if l.lower().strip() not in _cache_cep}
 
-salvar_cache(_cache_cep)
+    print(f"\n{SEP}")
+    print(f"  FASE 2/3 - Nominatim ({len(falhas_viacep)} rua(s) restante(s), ~1s cada)")
+    print(SEP)
+    if falhas_viacep:
+        barra2 = tqdm(
+            total=len(falhas_viacep),
+            desc="  Aguardando",
+            unit=" ruas",
+            colour="yellow",
+            bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} ruas  [{elapsed}<{remaining}]  {postfix}",
+        )
+        resultado_nominatim = fase2_nominatim(falhas_viacep, enderecos_por_log,
+                                              CIDADE_PADRAO, UF_PADRAO, barra2)
+        barra2.close()
+        _cache_cep.update(resultado_nominatim)
+    else:
+        print("  Nenhuma rua para consultar no Nominatim.")
 
-# ── FASE 3: Preenche planilha ──────────────────────────────────
-print(f"\n{SEP}")
-print(f"  FASE 3/3 - Preenchendo planilha ({total} linhas)")
-print(SEP)
+    for log in nao_em_cache:
+        chave = log.lower().strip()
+        if chave not in _cache_cep:
+            _cache_cep[chave] = None
 
-sem_cep       = 0
-sem_numero    = 0
-por_fonte     = {"viacep": 0, "nominatim": 0, "cache": 0, "nenhuma": 0}
-sem_cep_lista = []
-chaves_nominatim = {k for k in resultado_nominatim}
+    # ── FASE 3: Preenche planilha ───────────────────────────────
+    print(f"\n{SEP}")
+    print(f"  FASE 3/3 - Preenchendo planilha ({total} linhas)")
+    print(SEP)
 
-barra3 = tqdm(
-    linhas,
-    total=total,
-    desc="  Progresso",
-    unit=" linhas",
-    colour="green",
-    bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} linhas  [{elapsed}<{remaining}]  {postfix}",
-)
+    chaves_nominatim = set(resultado_nominatim)
 
-for row, endereco in barra3:
-    numero = extrair_numero(endereco)
-    ws.cell(row=row, column=COLUNA_NUMERO).value = numero
-    if not numero:
-        sem_numero += 1
+    barra3 = tqdm(
+        linhas,
+        total=total,
+        desc="  Progresso",
+        unit=" linhas",
+        colour="green",
+        bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} linhas  [{elapsed}<{remaining}]  {postfix}",
+    )
 
-    logradouro = extrair_logradouro(endereco)
-    cep   = None
-    fonte = "nenhuma"
+    for row, endereco in barra3:
+        numero = extrair_numero(endereco)
+        ws.cell(row=row, column=COLUNA_NUMERO).value = numero
+        if not numero:
+            sem_numero += 1
 
-    if logradouro:
-        chave = logradouro.lower().strip()
-        cep   = _cache_cep.get(chave)
-        if cep:
-            if chave in resultado_viacep:
-                fonte = "viacep"
-            elif chave in chaves_nominatim:
-                fonte = "nominatim"
-            else:
-                fonte = "cache"
+        logradouro = extrair_logradouro(endereco)
+        cep   = None
+        fonte = "nenhuma"
 
-    ws.cell(row=row, column=COLUNA_CEP).value = cep
-    por_fonte[fonte] = por_fonte.get(fonte, 0) + 1
+        if logradouro:
+            chave = logradouro.lower().strip()
+            cep   = _cache_cep.get(chave)
+            if cep:
+                if chave in resultado_viacep:
+                    fonte = "viacep"
+                elif chave in chaves_nominatim:
+                    fonte = "nominatim"
+                else:
+                    fonte = "cache"
 
-    if not cep:
-        sem_cep += 1
-        sem_cep_lista.append(f"  linha {row}: {endereco}")
+        ws.cell(row=row, column=COLUNA_CEP).value = cep
+        por_fonte[fonte] = por_fonte.get(fonte, 0) + 1
 
-    barra3.set_postfix({"sem_cep": sem_cep, "cep_ok": total - sem_cep}, refresh=True)
+        if not cep:
+            sem_cep += 1
+            sem_cep_lista.append(f"  linha {row}: {endereco}")
 
-barra3.close()
+        barra3.set_postfix({"sem_cep": sem_cep, "cep_ok": total - sem_cep}, refresh=True)
 
+    barra3.close()
+
+except KeyboardInterrupt:
+    print(f"\n\n{'!' * 52}")
+    print("  INTERROMPIDO PELO USUARIO")
+    print(f"{'!' * 52}")
+    print("  Salvando estado atual...")
+    salvar_estado(wb, _cache_cep, ARQUIVO_SAIDA, ARQUIVO_CACHE, motivo="interrompido")
+    print("  Ao rodar novamente, o script retoma do cache.")
+    raise SystemExit(0)
+
+# Salvamento final normal
 print("\nSalvando arquivo...")
-wb.save(ARQUIVO_SAIDA)
+salvar_estado(wb, _cache_cep, ARQUIVO_SAIDA, ARQUIVO_CACHE)
 
 print(f"\n=== RESULTADO ===")
 print(f"  Arquivo salvo       : {ARQUIVO_SAIDA}")
